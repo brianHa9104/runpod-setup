@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
+
 die() { echo "[ERROR] $*" >&2; exit 1; }
+
+# Require an existing key or one trusted public key before installing anything.
 (( EUID == 0 )) || die "Run as root inside the Pod."
 (( $# <= 1 )) || die "Usage: $0 [public-key.pub]"
 auth=/root/.ssh/authorized_keys
@@ -20,6 +23,8 @@ if ! command -v sshd >/dev/null || ! command -v ss >/dev/null || ! command -v ss
     echo "[SSH] Installing OpenSSH and iproute2"
     (umask 022; apt-get update && apt-get install -y --no-install-recommends openssh-server iproute2)
 fi
+
+# Preserve existing keys. Compare key type and data independently of comments.
 install -d -m 0755 /run/sshd /etc/ssh/sshd_config.d
 install -d -m 0700 /root/.ssh
 touch "$auth"
@@ -33,6 +38,8 @@ if [[ -n $key ]]; then
     fi
 fi
 ssh-keygen -lf "$auth" >/dev/null || die "No valid authorized keys."
+
+# Generate missing host keys and configure key-only root access.
 ssh-keygen -A
 cat > /etc/ssh/sshd_config.d/00-runpod.conf <<'CONF'
 Port 22
@@ -41,17 +48,23 @@ PubkeyAuthentication yes
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 CONF
+
+# Check the effective configuration, including any settings inherited from the image.
 /usr/sbin/sshd -t
 config=$(/usr/sbin/sshd -T)
 for setting in 'port 22' 'passwordauthentication no' 'kbdinteractiveauthentication no' 'pubkeyauthentication yes'; do
     grep -Fxq "$setting" <<<"$config" || die "Check sshd settings: expected $setting"
 done
 grep -Eq '^permitrootlogin (without-password|prohibit-password)$' <<<"$config" || die "Check PermitRootLogin"
+
+# Only reload a verified sshd process. A reset can leave a stale PID file.
 if [[ -s /run/sshd.pid ]] && pid=$(cat /run/sshd.pid) && [[ $pid =~ ^[1-9][0-9]*$ && $(cat "/proc/$pid/comm" 2>/dev/null) == sshd ]]; then
     kill -HUP "$pid"
 else
     /usr/sbin/sshd
 fi
+
+# Report the fingerprint once sshd owns the listening socket.
 for attempt in {1..10}; do
     if ss -H -lntp 'sport = :22' | grep -q '"sshd"'; then
         echo "[OK] SSH listening on TCP 22. Verify this host fingerprint before connecting:"
