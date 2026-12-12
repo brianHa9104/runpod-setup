@@ -3,14 +3,19 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
 [[ $(uname -sm) == 'Linux x86_64' ]] || { echo 'Linux amd64 required' >&2; exit 1; }
-: "${CLOUDFLARE_TUNNEL_TOKEN:?Set the existing tunnel token in RunPod Secrets}"
+tunnel=0
+if [[ -n ${CLOUDFLARE_TUNNEL_TOKEN:-} ]]; then tunnel=1; fi
 : "${VLLM_API_KEY:?Set the same key used by vLLM}"
 dir=/run/omnicrafts-tunnel
 mkdir -p "$dir"
 exec 9>"$dir/lock"
+ready() {
+    [[ $(curl -s --max-time 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:18000/) == 401 ]] &&
+        { (( ! tunnel )) || curl -fs --max-time 2 http://127.0.0.1:20241/ready >/dev/null; }
+}
 if ! flock -n 9; then
-    curl -fsS http://127.0.0.1:20241/ready >/dev/null
-    echo 'Tunnel already connected'
+    ready || { echo "Gateway locked. Check $dir/tunnel.log and the running mode." >&2; exit 1; }
+    echo 'Gateway already running. Stop it first to change configuration.'
     exit 0
 fi
 tmp=$(mktemp -d)
@@ -19,7 +24,7 @@ download() {
     curl -fsSL --retry 3 --proto '=https' "$1" -o "$tmp/$2"
     echo "$3  $tmp/$2" | sha256sum -c -
 }
-if [[ ! -x $dir/cloudflared ]]; then
+if (( tunnel )) && [[ ! -x $dir/cloudflared ]]; then
     download https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-amd64 cloudflared 55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef
     install -m 700 "$tmp/cloudflared" "$dir/cloudflared"
 fi
@@ -35,9 +40,8 @@ pid=$!
 echo "$pid" > "$dir/pid"
 for attempt in {1..30}; do
     if ! kill -0 "$pid" 2>/dev/null; then break; fi
-    if curl -fs http://127.0.0.1:20241/ready >/dev/null &&
-       [[ $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18000/) == 401 ]]; then
-        echo 'Tunnel connected. Gateway rejects unauthenticated requests.'
+    if ready; then
+        echo "Gateway ready. Cloudflare Tunnel enabled=$tunnel"
         exit 0
     fi
     sleep 1

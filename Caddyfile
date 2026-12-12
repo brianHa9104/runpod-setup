@@ -5,8 +5,12 @@
 }
 
 :18000 {
-	bind 127.0.0.1
+	bind 0.0.0.0
 	@unauthorized not header Authorization "Bearer {env.VLLM_API_KEY}"
+	@chatPath path /v1/chat/completions /v1/models
+	@asrPath path /api/v1/asr/transcribe
+	@ttsPath path /api/v1/tts/synthesize
+	@embedPath path /embed
 	@llm host runpod-vllm.omnicrafts.uk
 	@asr host runpod-stt.omnicrafts.uk
 	@tts host runpod-tts.omnicrafts.uk
@@ -14,10 +18,14 @@
 	route {
 		respond @unauthorized 401
 		reverse_proxy @llm 127.0.0.1:8000
+		reverse_proxy @chatPath 127.0.0.1:8000
 		request_header -Authorization
 		reverse_proxy @asr 127.0.0.1:8081
 		reverse_proxy @tts 127.0.0.1:8082
 		reverse_proxy @embed 127.0.0.1:8093
+		reverse_proxy @asrPath 127.0.0.1:8081
+		reverse_proxy @ttsPath 127.0.0.1:8082
+		reverse_proxy @embedPath 127.0.0.1:8093
 		respond 404
 	}
 }

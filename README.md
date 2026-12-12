@@ -13,10 +13,12 @@ After a container reset, verify the saved public key and run `./setup-ssh.sh run
 
 Check the current external TCP port in RunPod Connect and compare the displayed host fingerprint before accepting a new host key.
 
-## Cloudflare Tunnel for the RunPod AI stack
+## Caddy gateway and optional Cloudflare Tunnel
 
-On Linux amd64 with Bash, curl, tar, flock and setsid, inject the existing `CLOUDFLARE_TUNNEL_TOKEN` and `VLLM_API_KEY` via RunPod Secrets. Run `./setup-cloudflared.sh` in the Pod. It verifies the downloads, starts Caddy on loopback and connects cloudflared. It does not create a tunnel or DNS records.
+On Linux amd64 with Bash, curl, tar, sha256sum, flock and setsid, provide VLLM_API_KEY via RunPod Secrets. Run `./setup-cloudflared.sh` as root. Skip manual setup if the image already starts Caddy.
 
-The supplied Caddyfile routes the four runpod-* hosts on omnicrafts.uk to ports 8000, 8081, 8082 and 8093. Clients must send the vLLM bearer key. Keep these ports private. Use a dedicated locally managed tunnel with proxied CNAMEs for the configured hosts. Adjust the Caddyfile before using another domain.
+- **RunPod Proxy alone** exposes 18000/http. Leave CLOUDFLARE_TUNNEL_TOKEN unset. Only Caddy is installed and started. Call https://<pod-id>-18000.proxy.runpod.net with /v1/models, /v1/chat/completions, /embed, /api/v1/asr/transcribe or /api/v1/tts/synthesize.
+- **Tunnel alone** requires CLOUDFLARE_TUNNEL_TOKEN and no exposed HTTP ports. Use an existing locally managed tunnel with proxied CNAMEs for the four runpod-* hosts in Caddyfile. The script starts cloudflared and forwards to Caddy at 127.0.0.1:18000. Check `curl -fsS http://127.0.0.1:20241/ready`.
+- **Both** require the token and 18000/http. Clients choose the route.
 
-Check `curl -fsS http://127.0.0.1:20241/ready` and `/run/omnicrafts-tunnel/tunnel.log`. Run the script again after a container reset. Skip this step if the image already starts the tunnel.
+Caddy listens on 0.0.0.0:18000 and requires the vLLM Bearer key. Keep backend ports private. Expect HTTP 401 from `curl -i http://127.0.0.1:18000/` without credentials. Inspect /run/omnicrafts-tunnel/tunnel.log on failure. Stop the verified process recorded in /run/omnicrafts-tunnel/pid before switching modes. Run setup again after a container reset.

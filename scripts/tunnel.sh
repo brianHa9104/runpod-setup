@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 : "${VLLM_API_KEY:?Missing VLLM_API_KEY}"
-: "${CLOUDFLARE_TUNNEL_TOKEN:?Missing tunnel token}"
+
 cd "$(dirname "$0")/.."
 umask 077
+if [[ -z ${CLOUDFLARE_TUNNEL_TOKEN:-} ]]; then
+    exec caddy run --config ./Caddyfile --adapter caddyfile
+fi
 config=$(mktemp)
 trap 'rm -f "$config"' EXIT
 printf 'ingress:\n  - service: http://127.0.0.1:18000\n' >"$config"
