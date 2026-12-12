@@ -1,0 +1,23 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:18000 {
+	bind 127.0.0.1
+	@unauthorized not header Authorization "Bearer {env.VLLM_API_KEY}"
+	@llm host runpod-vllm.omnicrafts.uk
+	@asr host runpod-stt.omnicrafts.uk
+	@tts host runpod-tts.omnicrafts.uk
+	@embed host runpod-embed.omnicrafts.uk
+	route {
+		respond @unauthorized 401
+		reverse_proxy @llm 127.0.0.1:8000
+		request_header -Authorization
+		reverse_proxy @asr 127.0.0.1:8081
+		reverse_proxy @tts 127.0.0.1:8082
+		reverse_proxy @embed 127.0.0.1:8093
+		respond 404
+	}
+}
